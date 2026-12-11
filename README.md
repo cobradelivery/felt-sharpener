@@ -12,6 +12,12 @@ soundtrack, card and chip sounds, character voices) are generated in code.
 
 ## Quick start
 
+**Easiest: the single-file app.** Download `FeltSharpener` for your system (Windows, macOS or Linux)
+from the [Releases](../../releases) page or the latest *Build executables* run under Actions, and
+double-click it. It starts everything itself, AI-coach harness included, and opens the game in your
+browser. Close its window to stop. See [`packaging/README.md`](packaging/README.md) for first-launch
+warnings on macOS and Windows and for building it yourself.
+
 **Option A: just play.** Double-click `index.html` (Chrome, Edge, Firefox or Safari).
 
 **Option B: play with the AI coach harness (recommended if you use the AI coach).**
@@ -128,6 +134,7 @@ js/game/                browser UI: table view, controller, coach text, audio, a
 server/harness.py       local server + AI-coach proxy (Python standard library only)
 android/                Android app shell (WebView + native HTTP bridge), build script, APK
 server/coach_prompt.md  the coach's system prompt
+packaging/              single-file executable build (PyInstaller spec, build scripts, smoke test)
 tests/                  unit, integration and browser end-to-end tests
 tools/                  dev helpers (preflop table generator, prompt sync, bot simulator)
 ```

@@ -1,0 +1,82 @@
+name: Build executables
+
+# Builds the single-file Felt Sharpener executable for Windows, macOS (Apple Silicon) and Linux,
+# smoke-tests each one, and uploads it as a workflow artifact. Pushing a tag like v2.1.0 also
+# attaches the three files to a GitHub release for that tag.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+          - os: macos-latest
+            target: macos-arm64
+          - os: ubuntu-22.04  # older glibc, so the binary also runs on older distros
+            target: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: PYTHON=python packaging/build.sh
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: packaging\build.bat
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          exe=dist/FeltSharpener
+          [ "$RUNNER_OS" = Windows ] && exe=dist/FeltSharpener.exe
+          python packaging/smoke_test.py "$exe"
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p out
+          case "$RUNNER_OS" in
+            Windows) pwsh -Command "Compress-Archive -Path dist/FeltSharpener.exe -DestinationPath out/FeltSharpener-${{ matrix.target }}.zip" ;;
+            macOS)   ditto -c -k --keepParent dist/FeltSharpener "out/FeltSharpener-${{ matrix.target }}.zip" ;;
+            Linux)   tar -czf "out/FeltSharpener-${{ matrix.target }}.tar.gz" -C dist FeltSharpener ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FeltSharpener-${{ matrix.target }}
+          path: out/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Felt Sharpener $GITHUB_REF_NAME"
+          gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber

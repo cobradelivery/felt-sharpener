@@ -5,3 +5,6 @@ __pycache__/
 android/build/
 android/.icon.html
 android/*.idsig
+dist/
+build/
+.build-venv/
