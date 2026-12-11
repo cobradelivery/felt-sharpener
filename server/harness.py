@@ -9,12 +9,16 @@ llama.cpp, vLLM, OpenAI, OpenRouter, Groq, ...).
 Standard library only. Usage:
     python3 server/harness.py [--port 8765] [--no-browser]
 
+It also runs as a single packaged executable (see packaging/README.md), in which case the game files
+are read from inside the executable.
+
 Optional environment defaults (used when the in-game settings leave a field blank):
     FELT_LLM_ENDPOINT   e.g. http://localhost:11434/v1
     FELT_LLM_API_KEY
     FELT_LLM_MODEL      e.g. llama3.1:8b
 """
 import argparse
+import errno
 import json
 import os
 import sys
@@ -24,8 +28,13 @@ import urllib.request
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+if getattr(sys, "frozen", False):
+    # Packaged executable: the game files are unpacked under sys._MEIPASS/web (see packaging/).
+    ROOT = os.path.join(sys._MEIPASS, "web")  # noqa: SLF001
+    HERE = os.path.join(ROOT, "server")
+else:
+    HERE = os.path.dirname(os.path.abspath(__file__))
+    ROOT = os.path.dirname(HERE)
 PROMPT_PATH = os.path.join(HERE, "coach_prompt.md")
 MAX_BODY = 512 * 1024
 TIMEOUT = 180
@@ -91,7 +100,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=ROOT, **kw)
 
     def log_message(self, fmt, *args):  # quieter console
-        if "/api/" in (args[0] if args else ""):
+        # args[0] is the request line for access logs but an HTTPStatus for errors (e.g. a 404).
+        if args and "/api/" in str(args[0]):
             sys.stderr.write("[harness] " + (fmt % args) + "\n")
 
     def _json(self, code, obj):
@@ -132,17 +142,59 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(502, {"error": str(e)})
 
 
+def existing_harness(host, port):
+    """True when a Felt Sharpener harness is already answering on host:port."""
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/api/health", timeout=2) as resp:
+            return json.loads(resp.read().decode("utf-8")).get("harness") == "felt-sharpener"
+    except Exception:  # noqa: BLE001 — anything else on that port is not ours
+        return False
+
+
+def open_browser(url, enabled):
+    if enabled:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+
+
+def pause_if_packaged():
+    """Keep a double-clicked window open long enough to read an error message."""
+    if getattr(sys, "frozen", False):
+        try:
+            input("Press Enter to close this window.")
+        except (EOFError, KeyboardInterrupt):
+            pass
+
+
 def main():
     ap = argparse.ArgumentParser(description="Felt Sharpener local harness")
     ap.add_argument("--port", type=int, default=int(os.environ.get("FELT_PORT", 8765)))
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # show messages promptly even when piped
     url = f"http://{args.host}:{args.port}/"
-    print(f"Felt Sharpener running at {url}  (Ctrl+C to stop)")
-    if not args.no_browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    if existing_harness(args.host, args.port):
+        # Launched twice: reuse the running copy so saved progress (stored per address) is kept.
+        print(f"Felt Sharpener is already running at {url}. Opening it.")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
+    try:
+        server = ThreadingHTTPServer((args.host, args.port), Handler)
+    except OSError as e:
+        if e.errno not in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", 10048)):
+            print(f"Could not start Felt Sharpener on {args.host}:{args.port}: {e}")
+            pause_if_packaged()
+            sys.exit(1)
+        server = ThreadingHTTPServer((args.host, 0), Handler)
+        print(f"Port {args.port} is in use by another program, so Felt Sharpener picked port "
+              f"{server.server_address[1]}. Your saved progress is kept per address, so it will "
+              f"only show up again on port {args.port}. Use --port or FELT_PORT to choose a port.")
+    url = f"http://{args.host}:{server.server_address[1]}/"
+    print(f"Felt Sharpener running at {url}")
+    print("Close this window (or press Ctrl+C) to stop it.")
+    open_browser(url, not args.no_browser)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
