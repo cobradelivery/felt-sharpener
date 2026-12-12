@@ -11,3 +11,7 @@ android/*.idsig
 *.jks
 *.keystore.pass
 android/release.keystore*
+
+dist/
+build/
+.build-venv/
